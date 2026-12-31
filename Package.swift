@@ -25,5 +25,13 @@ let package = Package(
                 .process("Resources"),
             ]
         ),
+        .testTarget(
+            name: "MacquittoTests",
+            dependencies: [
+                "Macquitto",
+                .product(name: "MQTTNIO", package: "mqtt-nio"),
+            ],
+            path: "Tests/MacquittoTests"
+        ),
     ]
 )

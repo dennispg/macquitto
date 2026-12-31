@@ -87,17 +87,63 @@ struct SensorConfig: Codable {
     }
 }
 
+/// Settings for the Claude usage sensor. Added after 1.0.0, so every field
+/// decodes with a default: configs written by older versions have none of them.
+struct ClaudeUsageConfig: Codable, Equatable {
+    static let defaultPollInterval = 300
+    /// The usage endpoint is not meant to be polled quickly.
+    static let minPollInterval = 120
+    static let maxPollInterval = 86_400
+
+    var enabled: Bool
+    /// Seconds between polls, always within `minPollInterval...maxPollInterval`.
+    var pollInterval: Int
+    /// Optional path to the `claude` binary. When nil, common locations are searched.
+    var claudePath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case pollInterval = "poll_interval"
+        case claudePath = "claude_path"
+    }
+
+    init(enabled: Bool = false, pollInterval: Int = ClaudeUsageConfig.defaultPollInterval, claudePath: String? = nil) {
+        self.enabled = enabled
+        self.pollInterval = Self.clampPollInterval(pollInterval)
+        self.claudePath = claudePath
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            enabled: (try? container.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false,
+            pollInterval: (try? container.decodeIfPresent(Int.self, forKey: .pollInterval)) ?? Self.defaultPollInterval,
+            claudePath: (try? container.decodeIfPresent(String.self, forKey: .claudePath)) ?? nil
+        )
+    }
+
+    static var `default`: ClaudeUsageConfig { ClaudeUsageConfig() }
+
+    static func clampPollInterval(_ seconds: Int) -> Int {
+        min(max(seconds, minPollInterval), maxPollInterval)
+    }
+}
+
 struct SensorsConfig: Codable {
     var audio: SensorConfig
     var screenLock: SensorConfig
     var brightness: SensorConfig
     var focus: SensorConfig
     var battery: SensorConfig
+    var claudeUsage: ClaudeUsageConfig
+    var systemStats: SensorConfig
 
     enum CodingKeys: String, CodingKey {
         case audio
         case screenLock = "screen_lock"
         case brightness, focus, battery
+        case claudeUsage = "claude_usage"
+        case systemStats = "system_stats"
     }
 
     static var `default`: SensorsConfig {
@@ -106,7 +152,28 @@ struct SensorsConfig: Codable {
             screenLock: SensorConfig(enabled: true, pollInterval: 5),
             brightness: SensorConfig(enabled: true, pollInterval: 10),
             focus: SensorConfig(enabled: true, pollInterval: 10),
-            battery: SensorConfig(enabled: true, pollInterval: 60)
+            battery: SensorConfig(enabled: true, pollInterval: 60),
+            claudeUsage: .default,
+            systemStats: SystemStatsSensor.defaultConfig
+        )
+    }
+}
+
+extension SensorsConfig {
+    /// Hand-written so that sections added after 1.0.0 are optional. A synthesized
+    /// decoder would reject an older config.yaml, and `loadWithFallback` would then
+    /// replace the user's whole config with defaults.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            audio: try container.decode(SensorConfig.self, forKey: .audio),
+            screenLock: try container.decode(SensorConfig.self, forKey: .screenLock),
+            brightness: try container.decode(SensorConfig.self, forKey: .brightness),
+            focus: try container.decode(SensorConfig.self, forKey: .focus),
+            battery: try container.decode(SensorConfig.self, forKey: .battery),
+            claudeUsage: (try? container.decodeIfPresent(ClaudeUsageConfig.self, forKey: .claudeUsage)) ?? .default,
+            systemStats: (try? container.decodeIfPresent(SensorConfig.self, forKey: .systemStats))
+                ?? SystemStatsSensor.defaultConfig
         )
     }
 }
@@ -171,10 +238,7 @@ struct AppConfig: Codable {
         }
 
         do {
-            let data = try Data(contentsOf: configPath)
-            let yamlString = String(data: data, encoding: .utf8) ?? ""
-            let decoder = YAMLDecoder()
-            let config = try decoder.decode(AppConfig.self, from: yamlString)
+            let config = try read(from: configPath)
             Log.info("Loaded config from \(configPath.path)", category: .config)
             return LoadResult(config: config, error: nil)
         } catch {
@@ -188,6 +252,25 @@ struct AppConfig: Codable {
             try? config.save(to: configPath)
             return LoadResult(config: config, error: "Config file was malformed — using defaults. Backup saved.")
         }
+    }
+
+    /// Decode the file as it is, with no fallback to defaults.
+    static func read(from path: URL) throws -> AppConfig {
+        let data = try Data(contentsOf: path)
+        let yamlString = String(data: data, encoding: .utf8) ?? ""
+        return try YAMLDecoder().decode(AppConfig.self, from: yamlString)
+    }
+
+    /// Change the config on disk: re-read the file, apply `mutate`, save.
+    /// Throws without touching the file if it cannot be read, so a change made
+    /// from Home Assistant can never replace a config with defaults.
+    @discardableResult
+    static func update(at path: URL? = nil, _ mutate: (inout AppConfig) -> Void) throws -> AppConfig {
+        let configPath = path ?? defaultConfigPath
+        var config = try read(from: configPath)
+        mutate(&config)
+        try config.save(to: configPath)
+        return config
     }
 
     func save(to path: URL? = nil) throws {
@@ -224,6 +307,8 @@ struct AppConfig: Codable {
           brightness: enabled=\(sensors.brightness.enabled), poll_interval=\(sensors.brightness.pollInterval)s
           focus: enabled=\(sensors.focus.enabled), poll_interval=\(sensors.focus.pollInterval)s
           battery: enabled=\(sensors.battery.enabled), poll_interval=\(sensors.battery.pollInterval)s
+          system_stats: enabled=\(sensors.systemStats.enabled), poll_interval=\(sensors.systemStats.pollInterval)s
+          claude_usage: enabled=\(sensors.claudeUsage.enabled), poll_interval=\(sensors.claudeUsage.pollInterval)s, claude_path=\(sensors.claudeUsage.claudePath ?? "(auto)")
         general:
           show_menu_bar_icon: \(general.showMenuBarIcon)
           log_level: \(general.logLevel)

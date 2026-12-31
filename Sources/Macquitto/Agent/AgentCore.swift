@@ -1,15 +1,33 @@
 import Foundation
 
 actor AgentCore {
-    private let config: AppConfig
+    private var config: AppConfig
+    /// Where config changes made from Home Assistant are saved. Nil means the default path.
+    private let configPath: URL?
+    /// Called after the Claude poll interval was changed from Home Assistant, with the new value in seconds.
+    private let onClaudePollIntervalChange: (@Sendable (Int) async -> Void)?
+    private var claudeUsageSensor: ClaudeUsageSensor?
+    /// Replaceable so tests can run without the Keychain or the claude CLI.
+    private let readPassword: @Sendable () throws -> String?
+    private let claudeFetch: ClaudeUsageSensor.Fetch?
     private var mqttManager: MQTTManager?
     private var sensorManager: SensorManager?
     private var actionManager: ActionManager?
     private var isRunning = false
     private var mqttConnectTask: Task<Void, Never>?
 
-    init(config: AppConfig) {
+    init(
+        config: AppConfig,
+        configPath: URL? = nil,
+        onClaudePollIntervalChange: (@Sendable (Int) async -> Void)? = nil,
+        readPassword: @escaping @Sendable () throws -> String? = { try KeychainHelper.readPassword() },
+        claudeFetch: ClaudeUsageSensor.Fetch? = nil
+    ) {
         self.config = config
+        self.configPath = configPath
+        self.onClaudePollIntervalChange = onClaudePollIntervalChange
+        self.readPassword = readPassword
+        self.claudeFetch = claudeFetch
     }
 
     func start() async {
@@ -28,7 +46,7 @@ actor AgentCore {
         // Read MQTT password from Keychain
         let password: String?
         do {
-            password = try KeychainHelper.readPassword()
+            password = try readPassword()
         } catch {
             Log.error("Failed to read MQTT password from Keychain: \(error)", category: .config)
             password = nil
@@ -68,6 +86,16 @@ actor AgentCore {
         let batterySensor = BatterySensor(config: config.sensors.battery)
         await sensors.register(batterySensor)
 
+        await sensors.register(SystemStatsSensor(config: config.sensors.systemStats))
+
+        let claudeSensor = ClaudeUsageSensor(config: config.sensors.claudeUsage, fetch: claudeFetch)
+        await sensors.register(claudeSensor)
+        self.claudeUsageSensor = claudeSensor
+        if claudeSensor.isEnabled {
+            // State of the poll interval number entity; published once MQTT connects.
+            try? await sensors.publish(claudeSensor.pollIntervalState, for: claudeSensor)
+        }
+
         // Install event-driven listeners for instant change detection
         audioSensor.onStateChange = { [weak sensors, weak audioSensor] in
             guard let sensors = sensors, let audioSensor = audioSensor else { return }
@@ -97,6 +125,14 @@ actor AgentCore {
         await actions.register(SetMuteAction())
         await actions.register(ScreenLockAction())
         await actions.register(SetBrightnessAction())
+        if claudeSensor.isEnabled {
+            await actions.register(ClaudeUpdateAction { [weak self] in
+                await self?.updateClaudeUsageNow()
+            })
+            await actions.register(ClaudePollIntervalAction { [weak self] seconds in
+                await self?.setClaudePollInterval(seconds: seconds)
+            })
+        }
 
         // Set up reconnect callback so discovery/subscriptions are restored after reconnect
         await mqtt.setOnReconnect { [weak self] in
@@ -132,6 +168,7 @@ actor AgentCore {
         }
 
         sensorManager = nil
+        claudeUsageSensor = nil
         actionManager = nil
         mqttManager = nil
         isRunning = false
@@ -145,6 +182,47 @@ actor AgentCore {
             }
             return .disconnected
         }
+    }
+
+    // MARK: - Claude Usage
+
+    /// Last published Claude usage values, keyed like the MQTT state topics.
+    var claudeUsageValues: [String: String] {
+        get async {
+            await sensorManager?.retainedValues(for: ClaudeUsageSensor.sensorId) ?? [:]
+        }
+    }
+
+    func updateClaudeUsageNow() async {
+        guard let sensors = sensorManager else { return }
+        Log.info("Claude usage update requested", category: .sensor)
+        await sensors.pollNow(sensorId: ClaudeUsageSensor.sensorId)
+    }
+
+    /// Change the poll interval while running and save it to the config file.
+    func setClaudePollInterval(seconds: Int) async {
+        guard let sensors = sensorManager, let sensor = claudeUsageSensor, sensor.isEnabled else { return }
+        let seconds = ClaudeUsageConfig.clampPollInterval(seconds)
+
+        sensor.pollInterval = TimeInterval(seconds)
+        config.sensors.claudeUsage.pollInterval = seconds
+        await sensors.reschedule(sensorId: sensor.id)
+        Log.info("Claude poll interval set to \(seconds)s", category: .sensor)
+
+        do {
+            // Publishes the new state, which is what confirms the change in Home Assistant.
+            try await sensors.publish(sensor.pollIntervalState, for: sensor)
+        } catch {
+            Log.warning("Failed to publish Claude poll interval: \(error)", category: .sensor)
+        }
+
+        do {
+            try AppConfig.update(at: configPath) { $0.sensors.claudeUsage.pollInterval = seconds }
+        } catch {
+            Log.error("Failed to save Claude poll interval to config: \(error)", category: .config)
+        }
+
+        await onClaudePollIntervalChange?(seconds)
     }
 
     // MARK: - MQTT Connection
@@ -178,6 +256,7 @@ actor AgentCore {
 
         if let sensors = sensorManager {
             await sensors.publishDiscoveryConfigs()
+            await sensors.republishRetainedStates()
         }
 
         if let actions = actionManager {

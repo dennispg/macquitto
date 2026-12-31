@@ -15,6 +15,11 @@ actor SensorManager {
     private var unavailableSensors: Set<String> = []
     private static let failureThreshold = 3
 
+    /// Last published values of sensors with `retainState`, by sensor ID.
+    private var retainedValues: [String: [String: String]] = [:]
+    /// When each sensor's last poll started, for rescheduling.
+    private var lastPollStart: [String: Date] = [:]
+
     init(mqttManager: MQTTManager, deviceId: String, baseTopic: String, discoveryPrefix: String, deviceName: String) {
         self.mqttManager = mqttManager
         self.deviceId = deviceId
@@ -68,14 +73,62 @@ actor SensorManager {
     func publishSensorState(_ sensor: Sensor) async {
         do {
             let values = try await sensor.poll()
-            for (subSensor, value) in values {
-                let topic = "\(baseTopic)/\(deviceId)/sensor/\(subSensor)/state"
-                try await mqttManager.publish(topic: topic, payload: value)
-            }
+            try await publish(values, for: sensor)
             recordSuccess(for: sensor.id)
         } catch {
             Log.error("Failed to publish state for sensor \(sensor.id): \(error)", category: .sensor)
         }
+    }
+
+    // MARK: - Retained State
+
+    /// Publish values for a sensor. For a sensor with `retainState` they are also
+    /// remembered, so they can be published again after a reconnect.
+    func publish(_ values: [String: String], for sensor: Sensor) async throws {
+        if sensor.retainState {
+            retainedValues[sensor.id, default: [:]].merge(values) { _, new in new }
+        }
+        for (subSensor, value) in values {
+            let topic = "\(baseTopic)/\(deviceId)/sensor/\(subSensor)/state"
+            try await mqttManager.publish(topic: topic, payload: value, retain: sensor.retainState)
+        }
+    }
+
+    /// Last published values of a sensor with `retainState`.
+    func retainedValues(for sensorId: String) -> [String: String] {
+        retainedValues[sensorId] ?? [:]
+    }
+
+    /// Publish remembered values again. Called on every MQTT connect: publishing
+    /// while disconnected is dropped, and the first poll runs before the broker is up.
+    func republishRetainedStates() async {
+        for sensor in sensors where sensor.isEnabled && sensor.retainState {
+            guard let values = retainedValues[sensor.id], !values.isEmpty else { continue }
+            do {
+                try await publish(values, for: sensor)
+            } catch {
+                Log.error("Failed to republish state for sensor \(sensor.id): \(error)", category: .sensor)
+            }
+        }
+    }
+
+    // MARK: - Rescheduling
+
+    /// Poll a sensor now and restart its interval from this moment.
+    /// A poll already in flight is cancelled and replaced.
+    func pollNow(sensorId: String) {
+        guard let sensor = sensors.first(where: { $0.id == sensorId && $0.isEnabled }) else { return }
+        startPollingLoop(for: sensor)
+    }
+
+    /// Apply a changed `pollInterval` without polling early: the next poll is one
+    /// new interval after the last one started.
+    func reschedule(sensorId: String) {
+        guard let sensor = sensors.first(where: { $0.id == sensorId && $0.isEnabled }),
+              pollingTasks[sensorId] != nil
+        else { return }
+        let elapsed = lastPollStart[sensorId].map { Date().timeIntervalSince($0) } ?? sensor.pollInterval
+        startPollingLoop(for: sensor, initialDelay: max(0, sensor.pollInterval - elapsed))
     }
 
     // MARK: - Failure Tracking
@@ -101,22 +154,20 @@ actor SensorManager {
 
     // MARK: - Polling Loop
 
-    private func startPollingLoop(for sensor: Sensor) {
-        let baseTopic = self.baseTopic
-        let deviceId = self.deviceId
+    private func startPollingLoop(for sensor: Sensor, initialDelay: TimeInterval = 0) {
+        pollingTasks[sensor.id]?.cancel()
+
         let task = Task { [weak self] in
-            while !Task.isCancelled {
+            if initialDelay > 0 {
                 do {
-                    let values = try await sensor.poll()
-                    for (subSensor, value) in values {
-                        let topic = "\(baseTopic)/\(deviceId)/sensor/\(subSensor)/state"
-                        try await self?.mqttManager.publish(topic: topic, payload: value)
-                    }
-                    await self?.recordSuccess(for: sensor.id)
+                    try await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000))
                 } catch {
-                    Log.warning("Poll failed for sensor \(sensor.id): \(error)", category: .sensor)
-                    await self?.recordFailure(for: sensor.id)
+                    return
                 }
+            }
+
+            while !Task.isCancelled {
+                await self?.pollOnce(sensor)
 
                 do {
                     try await Task.sleep(nanoseconds: UInt64(sensor.pollInterval * 1_000_000_000))
@@ -127,5 +178,20 @@ actor SensorManager {
         }
 
         pollingTasks[sensor.id] = task
+    }
+
+    private func pollOnce(_ sensor: Sensor) async {
+        lastPollStart[sensor.id] = Date()
+        do {
+            let values = try await sensor.poll()
+            // Cancelled means stopped or replaced by a newer poll; not a result to publish.
+            if Task.isCancelled { return }
+            try await publish(values, for: sensor)
+            recordSuccess(for: sensor.id)
+        } catch {
+            if Task.isCancelled { return }
+            Log.warning("Poll failed for sensor \(sensor.id): \(error)", category: .sensor)
+            recordFailure(for: sensor.id)
+        }
     }
 }

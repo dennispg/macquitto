@@ -11,7 +11,8 @@ struct SensorSettingsView: View {
                     name: "Audio",
                     detail: "Volume, Mute, Output/Input Device",
                     icon: "speaker.wave.2.fill",
-                    config: $appState.config.sensors.audio,
+                    enabled: $appState.config.sensors.audio.enabled,
+                    pollInterval: $appState.config.sensors.audio.pollInterval,
                     currentValues: audioValues
                 )
 
@@ -19,7 +20,8 @@ struct SensorSettingsView: View {
                     name: "Screen Lock",
                     detail: "Lock state detection",
                     icon: "lock.fill",
-                    config: $appState.config.sensors.screenLock,
+                    enabled: $appState.config.sensors.screenLock.enabled,
+                    pollInterval: $appState.config.sensors.screenLock.pollInterval,
                     currentValues: appState.sensorValues["screen_lock"].map { [$0] } ?? []
                 )
 
@@ -27,7 +29,8 @@ struct SensorSettingsView: View {
                     name: "Display Brightness",
                     detail: "Built-in display",
                     icon: "sun.max.fill",
-                    config: $appState.config.sensors.brightness,
+                    enabled: $appState.config.sensors.brightness.enabled,
+                    pollInterval: $appState.config.sensors.brightness.pollInterval,
                     currentValues: appState.sensorValues["brightness"].map { [$0] } ?? []
                 )
 
@@ -35,7 +38,8 @@ struct SensorSettingsView: View {
                     name: "Focus Mode",
                     detail: "Do Not Disturb / Focus",
                     icon: "moon.fill",
-                    config: $appState.config.sensors.focus,
+                    enabled: $appState.config.sensors.focus.enabled,
+                    pollInterval: $appState.config.sensors.focus.pollInterval,
                     currentValues: appState.sensorValues["focus"].map { [$0] } ?? []
                 )
 
@@ -43,9 +47,51 @@ struct SensorSettingsView: View {
                     name: "Battery",
                     detail: "Level and charging state",
                     icon: "battery.100percent",
-                    config: $appState.config.sensors.battery,
+                    enabled: $appState.config.sensors.battery.enabled,
+                    pollInterval: $appState.config.sensors.battery.pollInterval,
                     currentValues: batteryValues
                 )
+
+                sensorRow(
+                    name: "System Stats",
+                    detail: "CPU, memory, startup disk, network",
+                    icon: "cpu",
+                    enabled: $appState.config.sensors.systemStats.enabled,
+                    pollInterval: $appState.config.sensors.systemStats.pollInterval,
+                    currentValues: systemStatsValues
+                )
+            }
+
+            Section {
+                sensorRow(
+                    name: "Claude Usage",
+                    detail: "Weekly limits, all models and Fable",
+                    icon: "gauge.with.dots.needle.33percent",
+                    enabled: $appState.config.sensors.claudeUsage.enabled,
+                    pollInterval: claudePollMinutes,
+                    intervalRange: Self.claudeMinutesRange,
+                    intervalUnit: "min",
+                    currentValues: claudeValues
+                )
+
+                TextField(
+                    "Claude CLI path",
+                    text: claudePath,
+                    prompt: Text("Found automatically")
+                )
+                .onChange(of: appState.config.sensors.claudeUsage.claudePath) { _, _ in hasChanges = true }
+
+                if appState.config.sensors.claudeUsage.enabled {
+                    LabeledContent(claudeUpdatedText) {
+                        Button("Update Now") { appState.updateClaudeUsageNow() }
+                    }
+                }
+            } header: {
+                Text("Claude")
+            } footer: {
+                Text("Reads usage by running the claude CLI. Macquitto never reads or stores your Claude login.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -89,20 +135,77 @@ struct SensorSettingsView: View {
         return vals
     }
 
+    private var systemStatsValues: [String] {
+        var vals: [String] = []
+        if let cpu = appState.sensorValues["cpu_usage"] {
+            vals.append("CPU: \(cpu)")
+        }
+        if let memory = appState.sensorValues["memory_usage"] {
+            vals.append("Mem: \(memory)")
+        }
+        return vals
+    }
+
+    // MARK: - Claude Usage
+
+    private static let claudeMinutesRange =
+        (ClaudeUsageConfig.minPollInterval / 60)...(ClaudeUsageConfig.maxPollInterval / 60)
+
+    /// The config stores seconds; the row edits minutes, like the Home Assistant entity.
+    private var claudePollMinutes: Binding<Int> {
+        Binding(
+            get: { appState.config.sensors.claudeUsage.pollInterval / 60 },
+            set: { appState.config.sensors.claudeUsage.pollInterval = ClaudeUsageConfig.clampPollInterval($0 * 60) }
+        )
+    }
+
+    private var claudePath: Binding<String> {
+        Binding(
+            get: { appState.config.sensors.claudeUsage.claudePath ?? "" },
+            set: {
+                let trimmed = $0.trimmingCharacters(in: .whitespaces)
+                appState.config.sensors.claudeUsage.claudePath = trimmed.isEmpty ? nil : trimmed
+            }
+        )
+    }
+
+    private var claudeValues: [String] {
+        var vals: [String] = []
+        if let all = appState.sensorValues["claude_week_all"] {
+            vals.append("Week: \(all)")
+        }
+        if let fable = appState.sensorValues["claude_week_fable"] {
+            vals.append("Fable: \(fable)")
+        }
+        return vals
+    }
+
+    private var claudeUpdatedText: String {
+        if let updated = appState.sensorValues["claude_updated"] {
+            return "Last updated \(updated)"
+        }
+        return "Not updated yet"
+    }
+
+    // MARK: - Rows
+
     @ViewBuilder
     private func sensorRow(
         name: String,
         detail: String,
         icon: String,
-        config: Binding<SensorConfig>,
+        enabled: Binding<Bool>,
+        pollInterval: Binding<Int>,
+        intervalRange: ClosedRange<Int> = 1...300,
+        intervalUnit: String = "s",
         currentValues: [String]
     ) -> some View {
         HStack(spacing: 12) {
-            Toggle("", isOn: config.enabled)
+            Toggle("", isOn: enabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .fixedSize()
-                .onChange(of: config.wrappedValue.enabled) { _, _ in hasChanges = true }
+                .onChange(of: enabled.wrappedValue) { _, _ in hasChanges = true }
 
             Label {
                 VStack(alignment: .leading, spacing: 2) {
@@ -114,13 +217,13 @@ struct SensorSettingsView: View {
                 }
             } icon: {
                 Image(systemName: icon)
-                    .foregroundStyle(config.wrappedValue.enabled ? .primary : .tertiary)
+                    .foregroundStyle(enabled.wrappedValue ? .primary : .tertiary)
             }
 
             Spacer()
 
             // Live values
-            if !currentValues.isEmpty && config.wrappedValue.enabled {
+            if !currentValues.isEmpty && enabled.wrappedValue {
                 Text(currentValues.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -129,15 +232,15 @@ struct SensorSettingsView: View {
 
             // Poll interval
             HStack(spacing: 4) {
-                TextField("", value: config.pollInterval, format: .number)
+                TextField("", value: pollInterval, format: .number)
                     .frame(width: 40)
                     .multilineTextAlignment(.trailing)
-                Text("s")
+                Text(intervalUnit)
                     .foregroundStyle(.secondary)
-                Stepper("", value: config.pollInterval, in: 1...300)
+                Stepper("", value: pollInterval, in: intervalRange)
                     .labelsHidden()
             }
-            .onChange(of: config.wrappedValue.pollInterval) { _, _ in hasChanges = true }
+            .onChange(of: pollInterval.wrappedValue) { _, _ in hasChanges = true }
         }
     }
 }
