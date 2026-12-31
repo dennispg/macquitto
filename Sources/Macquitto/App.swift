@@ -15,7 +15,7 @@ struct MacquittoApp {
 
         // Handle one-shot commands
         if options.version {
-            print("Macquitto 1.0.0")
+            print("Macquitto 1.1.0")
             return
         }
 

@@ -15,7 +15,7 @@ struct MQTTDiscoveryConfig {
             "name": deviceName,
             "manufacturer": "Macquitto",
             "model": "macOS Agent",
-            "sw_version": "1.0.0",
+            "sw_version": "1.1.0",
         ]
     }
 }

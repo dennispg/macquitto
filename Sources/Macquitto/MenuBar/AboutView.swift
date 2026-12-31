@@ -13,7 +13,7 @@ struct AboutView: View {
             Text("Macquitto")
                 .font(.title.bold())
 
-            Text("Version 1.0.0")
+            Text("Version 1.1.0")
                 .foregroundStyle(.secondary)
 
             Text("A native macOS agent that exposes system sensors and actions to Home Assistant via MQTT.")
