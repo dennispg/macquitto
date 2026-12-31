@@ -12,6 +12,8 @@ final class AppState {
     // Live sensor readings for the menu bar dropdown
     var sensorValues: [String: String] = [:]
 
+    /// The config file in use. Nil means the default path.
+    private let configPath: URL?
     private var agent: AgentCore?
     private var statusPollTask: Task<Void, Never>?
 
@@ -19,8 +21,9 @@ final class AppState {
     private let connectedIcon: NSImage?
     private let disconnectedIcon: NSImage?
 
-    init(config: AppConfig) {
+    init(config: AppConfig, configPath: URL? = nil) {
         self.config = config
+        self.configPath = configPath
         self.isLaunchAtLoginEnabled = LaunchAgentManager.isInstalled
         self.connectedIcon = Self.loadMenuBarIcon(named: "menu-connected")
         if let base = Self.loadMenuBarIcon(named: "menu-disconnected") {
@@ -76,7 +79,15 @@ final class AppState {
             await stopAgent()
         }
 
-        let newAgent = AgentCore(config: config)
+        let newAgent = AgentCore(
+            config: config,
+            configPath: configPath,
+            onClaudePollIntervalChange: { [weak self] seconds in
+                // Changed from Home Assistant and already saved by the agent; keep
+                // the copy behind the Settings window in step so a later save keeps it.
+                await self?.claudePollIntervalChanged(to: seconds)
+            }
+        )
         self.agent = newAgent
 
         await newAgent.start()
@@ -102,7 +113,7 @@ final class AppState {
 
     func saveConfig() {
         do {
-            try config.save()
+            try config.save(to: configPath)
             Log.info("Config saved from settings UI", category: .config)
         } catch {
             Log.error("Failed to save config: \(error)", category: .config)
@@ -123,6 +134,11 @@ final class AppState {
 
                 // Read sensor values (lightweight CoreAudio/IOKit calls)
                 self.pollSensorValues()
+
+                // Claude usage comes from the agent's last poll; it is never fetched here.
+                if self.config.sensors.claudeUsage.enabled, let agent = self.agent {
+                    self.applyClaudeUsage(await agent.claudeUsageValues)
+                }
 
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
@@ -158,6 +174,25 @@ final class AppState {
                 sensorValues["battery_charging"] = info.isCharging ? "Charging" : nil
             }
         }
+    }
+
+    // MARK: - Claude Usage
+
+    func updateClaudeUsageNow() {
+        guard let agent else { return }
+        Task { await agent.updateClaudeUsageNow() }
+    }
+
+    private func claudePollIntervalChanged(to seconds: Int) {
+        config.sensors.claudeUsage.pollInterval = seconds
+    }
+
+    private func applyClaudeUsage(_ values: [String: String]) {
+        sensorValues["claude_week_all"] = values["claude_week_all"].map { "\($0)%" }
+        sensorValues["claude_week_fable"] = values["claude_week_fable"].map { "\($0)%" }
+        sensorValues["claude_updated"] = values["claude_updated"]
+            .flatMap(ClaudeUsageParser.parseDate)
+            .map { $0.formatted(date: .omitted, time: .shortened) }
     }
 
     // MARK: - Display Helpers

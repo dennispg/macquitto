@@ -5,6 +5,25 @@ All notable changes to Macquitto will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Claude Usage sensor** (off by default) — weekly usage for all models and for Fable, when each limit resets, and the time of the last successful update. Usage is read by running the `claude` CLI; Macquitto never reads or stores your Claude login.
+- Home Assistant controls for it: a **Claude Update Now** button and a **Claude Poll Interval** number (minutes) that is saved to `config.yaml`.
+- `sensors.claude_usage` config section with `enabled`, `poll_interval` (default 300s, minimum 120s) and an optional `claude_path`.
+- Claude Usage in the Sensors settings tab and the menu bar dropdown.
+- Tests (`swift test`), run in CI.
+
+### Changed
+
+- Config sections added after 1.0.0 are optional when loading, so an existing `config.yaml` is no longer at risk of being replaced with defaults when a new section is introduced.
+- Sensors can publish retained state, which is published again on every MQTT reconnect. Claude Usage uses this so its values are available right after Home Assistant restarts.
+
+### Fixed
+
+- Saving from the Settings window now writes to the file given with `--config` instead of always writing to the default path.
+
 ## [1.0.0] - 2026-02-12
 
 Initial release of Macquitto — a native macOS menu bar agent that exposes system sensors and actions to Home Assistant via MQTT.

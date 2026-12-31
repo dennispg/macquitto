@@ -46,18 +46,19 @@ struct MacquittoApp {
         }
 
         if options.headless {
-            runHeadless(config: loadResult.config)
+            runHeadless(config: loadResult.config, configURL: configURL)
         } else {
             MacquittoGUIApp.initialConfig = loadResult.config
+            MacquittoGUIApp.initialConfigPath = configURL
             MacquittoGUIApp.initialConfigError = loadResult.error
             MacquittoGUIApp.main()
         }
     }
 
-    private static func runHeadless(config: AppConfig) {
+    private static func runHeadless(config: AppConfig, configURL: URL?) {
         Log.info("Running in headless mode", category: .general)
 
-        let agent = AgentCore(config: config)
+        let agent = AgentCore(config: config, configPath: configURL)
         let semaphore = DispatchSemaphore(value: 0)
 
         // Set up signal handling
@@ -118,12 +119,13 @@ struct MacquittoApp {
 
 struct MacquittoGUIApp: App {
     static var initialConfig: AppConfig = .default
+    static var initialConfigPath: URL?
     static var initialConfigError: String?
 
     @State private var appState: AppState
 
     init() {
-        let state = AppState(config: Self.initialConfig)
+        let state = AppState(config: Self.initialConfig, configPath: Self.initialConfigPath)
         if let error = Self.initialConfigError {
             state.lastError = error
         }

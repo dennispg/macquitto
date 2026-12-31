@@ -68,5 +68,10 @@ struct MenuBarView: View {
             let chargingText = appState.sensorValues["battery_charging"].map { " (\($0))" } ?? ""
             Label("Battery: \(battery)\(chargingText)", systemImage: "battery.100percent")
         }
+
+        if let claude = appState.sensorValues["claude_week_all"] {
+            let fableText = appState.sensorValues["claude_week_fable"].map { " · Fable \($0)" } ?? ""
+            Label("Claude week: \(claude)\(fableText)", systemImage: "gauge.with.dots.needle.33percent")
+        }
     }
 }
