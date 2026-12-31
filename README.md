@@ -17,7 +17,7 @@
 
 ---
 
-Macquitto runs quietly in your menu bar and publishes Mac system state to Home Assistant through MQTT discovery. Use it to build automations based on your Mac's volume, screen lock, battery level, focus mode, and display brightness — or control them remotely.
+Macquitto runs quietly in your menu bar and publishes Mac system state to Home Assistant through MQTT discovery. Use it to build automations based on your Mac's volume, screen lock, battery level, focus mode, display brightness, and system load — or control them remotely.
 
 ## Sensors
 
@@ -28,9 +28,27 @@ Macquitto runs quietly in your menu bar and publishes Mac system state to Home A
 | **Display Brightness** | Built-in display brightness % | 10s |
 | **Focus Mode** | Do Not Disturb / Focus on or off | 10s |
 | **Battery** | Battery level %, charging state | 60s |
+| **System Stats** (off by default) | CPU usage % and load, memory usage % and GB used, startup disk usage % and GB free, network download and upload rate | 30s |
 | **Claude Usage** (off by default) | Weekly usage % for all models and for Fable, when each resets, last update time | 300s |
 
 All sensors use [MQTT Discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery) and appear automatically in Home Assistant.
+
+### System Stats
+
+Off by default; turn it on in Settings → Sensors or with `sensors.system_stats.enabled: true`.
+
+| Entity | State topic key | Value |
+|--------|-----------------|-------|
+| CPU Usage | `cpu_usage` | % of all cores in use since the previous poll |
+| CPU Load (1m) | `cpu_load` | 1-minute load average |
+| Memory Usage | `memory_usage` | % of physical memory in use |
+| Memory Used | `memory_used` | GB: app memory + wired + compressed, as in Activity Monitor |
+| Disk Usage | `disk_usage` | % of the startup disk in use |
+| Disk Free | `disk_free` | GB available on the startup disk, as Finder reports it (includes space macOS can free by purging) |
+| Network Download | `network_download` | kB/s since the previous poll |
+| Network Upload | `network_upload` | kB/s since the previous poll |
+
+Network rates cover the Ethernet and Wi-Fi interfaces (`en*`). VPN tunnels and bridges are left out because they carry the same traffic a second time. Only the startup disk is reported.
 
 ### Claude Usage
 
@@ -124,6 +142,9 @@ sensors:
   battery:
     enabled: true
     poll_interval: 60
+  system_stats:
+    enabled: false
+    poll_interval: 30
   claude_usage:
     enabled: false
     poll_interval: 300              # seconds, minimum 120

@@ -136,12 +136,14 @@ struct SensorsConfig: Codable {
     var focus: SensorConfig
     var battery: SensorConfig
     var claudeUsage: ClaudeUsageConfig
+    var systemStats: SensorConfig
 
     enum CodingKeys: String, CodingKey {
         case audio
         case screenLock = "screen_lock"
         case brightness, focus, battery
         case claudeUsage = "claude_usage"
+        case systemStats = "system_stats"
     }
 
     static var `default`: SensorsConfig {
@@ -151,7 +153,8 @@ struct SensorsConfig: Codable {
             brightness: SensorConfig(enabled: true, pollInterval: 10),
             focus: SensorConfig(enabled: true, pollInterval: 10),
             battery: SensorConfig(enabled: true, pollInterval: 60),
-            claudeUsage: .default
+            claudeUsage: .default,
+            systemStats: SystemStatsSensor.defaultConfig
         )
     }
 }
@@ -168,7 +171,9 @@ extension SensorsConfig {
             brightness: try container.decode(SensorConfig.self, forKey: .brightness),
             focus: try container.decode(SensorConfig.self, forKey: .focus),
             battery: try container.decode(SensorConfig.self, forKey: .battery),
-            claudeUsage: (try? container.decodeIfPresent(ClaudeUsageConfig.self, forKey: .claudeUsage)) ?? .default
+            claudeUsage: (try? container.decodeIfPresent(ClaudeUsageConfig.self, forKey: .claudeUsage)) ?? .default,
+            systemStats: (try? container.decodeIfPresent(SensorConfig.self, forKey: .systemStats))
+                ?? SystemStatsSensor.defaultConfig
         )
     }
 }
@@ -302,6 +307,7 @@ struct AppConfig: Codable {
           brightness: enabled=\(sensors.brightness.enabled), poll_interval=\(sensors.brightness.pollInterval)s
           focus: enabled=\(sensors.focus.enabled), poll_interval=\(sensors.focus.pollInterval)s
           battery: enabled=\(sensors.battery.enabled), poll_interval=\(sensors.battery.pollInterval)s
+          system_stats: enabled=\(sensors.systemStats.enabled), poll_interval=\(sensors.systemStats.pollInterval)s
           claude_usage: enabled=\(sensors.claudeUsage.enabled), poll_interval=\(sensors.claudeUsage.pollInterval)s, claude_path=\(sensors.claudeUsage.claudePath ?? "(auto)")
         general:
           show_menu_bar_icon: \(general.showMenuBarIcon)

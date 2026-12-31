@@ -86,6 +86,8 @@ actor AgentCore {
         let batterySensor = BatterySensor(config: config.sensors.battery)
         await sensors.register(batterySensor)
 
+        await sensors.register(SystemStatsSensor(config: config.sensors.systemStats))
+
         let claudeSensor = ClaudeUsageSensor(config: config.sensors.claudeUsage, fetch: claudeFetch)
         await sensors.register(claudeSensor)
         self.claudeUsageSensor = claudeSensor

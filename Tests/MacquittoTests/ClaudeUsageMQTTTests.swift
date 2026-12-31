@@ -101,7 +101,8 @@ final class ClaudeUsageMQTTTests: XCTestCase {
         config.mqtt.port = port
         config.sensors = SensorsConfig(
             audio: off, screenLock: off, brightness: off, focus: off, battery: off,
-            claudeUsage: ClaudeUsageConfig(enabled: true, pollInterval: 300)
+            claudeUsage: ClaudeUsageConfig(enabled: true, pollInterval: 300),
+            systemStats: off
         )
         try config.save(to: configPath)
 

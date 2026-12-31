@@ -83,6 +83,8 @@ final class ConfigMigrationTests: XCTestCase {
         XCTAssertNil(result.error, "an old config must not be treated as malformed")
         assertIsV1Config(result.config)
         XCTAssertEqual(result.config.sensors.claudeUsage, .default)
+        XCTAssertFalse(result.config.sensors.systemStats.enabled, "new sensors are off for existing users")
+        XCTAssertEqual(result.config.sensors.systemStats.pollInterval, 30)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: backupPath.path), "the file must not be moved aside")
         XCTAssertEqual(try String(contentsOf: configPath, encoding: .utf8), v1Config, "the file must be left as it was")
@@ -100,6 +102,7 @@ final class ConfigMigrationTests: XCTestCase {
         try write(v1Config)
         var config = try AppConfig.loadWithFallback(from: configPath).config
         config.sensors.claudeUsage = ClaudeUsageConfig(enabled: true, pollInterval: 600, claudePath: "/opt/tools/claude")
+        config.sensors.systemStats = SensorConfig(enabled: true, pollInterval: 15)
         try config.save(to: configPath)
 
         let saved = try String(contentsOf: configPath, encoding: .utf8)
@@ -112,6 +115,9 @@ final class ConfigMigrationTests: XCTestCase {
             result.config.sensors.claudeUsage,
             ClaudeUsageConfig(enabled: true, pollInterval: 600, claudePath: "/opt/tools/claude")
         )
+        XCTAssertTrue(saved.contains("system_stats:"), saved)
+        XCTAssertTrue(result.config.sensors.systemStats.enabled)
+        XCTAssertEqual(result.config.sensors.systemStats.pollInterval, 15)
     }
 
     // MARK: - The new section

@@ -51,6 +51,15 @@ struct SensorSettingsView: View {
                     pollInterval: $appState.config.sensors.battery.pollInterval,
                     currentValues: batteryValues
                 )
+
+                sensorRow(
+                    name: "System Stats",
+                    detail: "CPU, memory, startup disk, network",
+                    icon: "cpu",
+                    enabled: $appState.config.sensors.systemStats.enabled,
+                    pollInterval: $appState.config.sensors.systemStats.pollInterval,
+                    currentValues: systemStatsValues
+                )
             }
 
             Section {
@@ -122,6 +131,17 @@ struct SensorSettingsView: View {
         }
         if let charging = appState.sensorValues["battery_charging"] {
             vals.append(charging)
+        }
+        return vals
+    }
+
+    private var systemStatsValues: [String] {
+        var vals: [String] = []
+        if let cpu = appState.sensorValues["cpu_usage"] {
+            vals.append("CPU: \(cpu)")
+        }
+        if let memory = appState.sensorValues["memory_usage"] {
+            vals.append("Mem: \(memory)")
         }
         return vals
     }

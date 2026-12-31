@@ -16,6 +16,8 @@ final class AppState {
     private let configPath: URL?
     private var agent: AgentCore?
     private var statusPollTask: Task<Void, Never>?
+    /// Its own sampler, separate from the sensor's: each measures between its own readings.
+    private let systemStatsSampler = SystemStatsSampler()
 
     // Pre-loaded menu bar icons
     private let connectedIcon: NSImage?
@@ -166,6 +168,13 @@ final class AppState {
 
         if config.sensors.focus.enabled {
             sensorValues["focus"] = FocusSensor.isFocusModeActive() ? "On" : "Off"
+        }
+
+        if config.sensors.systemStats.enabled {
+            let stats = systemStatsSampler.sample()
+            sensorValues["cpu_usage"] = stats.cpuUsage.map { "\(Int($0.rounded()))%" }
+            sensorValues["memory_usage"] = stats.memoryUsage.map { "\(Int($0.rounded()))%" }
+            sensorValues["disk_usage"] = stats.diskUsage.map { "\(Int($0.rounded()))%" }
         }
 
         if config.sensors.battery.enabled {

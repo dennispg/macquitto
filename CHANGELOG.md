@@ -10,9 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Claude Usage sensor** (off by default) — weekly usage for all models and for Fable, when each limit resets, and the time of the last successful update. Usage is read by running the `claude` CLI; Macquitto never reads or stores your Claude login.
-- Home Assistant controls for it: a **Claude Update Now** button and a **Claude Poll Interval** number (minutes) that is saved to `config.yaml`.
+- **System Stats sensor** (off by default) — CPU usage and load, memory usage, startup disk usage and free space, network download and upload rate. ([#1](https://github.com/dennispg/macquitto/issues/1))
+- Home Assistant controls for Claude Usage: a **Claude Update Now** button and a **Claude Poll Interval** number (minutes) that is saved to `config.yaml`.
+- `sensors.system_stats` config section with `enabled` and `poll_interval` (default 30s).
 - `sensors.claude_usage` config section with `enabled`, `poll_interval` (default 300s, minimum 120s) and an optional `claude_path`.
-- Claude Usage in the Sensors settings tab and the menu bar dropdown.
+- Both new sensors in the Sensors settings tab and the menu bar dropdown.
 - Tests (`swift test`), run in CI.
 
 ### Changed
